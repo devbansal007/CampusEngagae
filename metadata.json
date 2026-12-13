@@ -1,0 +1,6 @@
+{
+  "name": "CampusConnect",
+  "description": "Centralized college event discovery, registration, and campus administration platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
