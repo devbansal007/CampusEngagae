@@ -64,23 +64,68 @@ function mapPgEvent(row: any): EventRecord {
   };
 }
 
-export async function initPostgres(): Promise<boolean> {
-  if (!env.databaseUrl) return false;
-
-  const needsSsl =
-    env.nodeEnv === 'production' ||
-    env.databaseUrl.includes('render.com') ||
-    env.databaseUrl.includes('sslmode=require');
-
+async function connectPgPool(useSsl: boolean): Promise<{ candidatePool: Pool; client: import('pg').PoolClient }> {
   const candidatePool = new Pool({
     connectionString: env.databaseUrl,
-    ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    ssl: useSsl ? { rejectUnauthorized: false } : undefined,
     max: 10,
     connectionTimeoutMillis: 8000,
   });
+  try {
+    const client = await candidatePool.connect();
+    return { candidatePool, client };
+  } catch (err) {
+    await candidatePool.end().catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function initPostgres(): Promise<boolean> {
+  if (!env.databaseUrl) return false;
+
+  const isRenderInternal = /^postgres(ql)?:\/\/[^@]+@dpg-[^./]+(:\d+)?\//i.test(env.databaseUrl);
+  const preferSsl =
+    !isRenderInternal &&
+    (env.databaseUrl.includes('render.com') ||
+      env.databaseUrl.includes('sslmode=require') ||
+      (env.nodeEnv === 'production' &&
+        !env.databaseUrl.includes('localhost') &&
+        !env.databaseUrl.includes('127.0.0.1')));
+
+  let candidatePool: Pool | null = null;
+  let client: import('pg').PoolClient | null = null;
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const conn = await connectPgPool(preferSsl);
+      candidatePool = conn.candidatePool;
+      client = conn.client;
+      break;
+    } catch (err) {
+      lastError = err;
+      const msg = (err as Error)?.message || '';
+      if (preferSsl && /does not support SSL/i.test(msg)) {
+        try {
+          const fallbackConn = await connectPgPool(false);
+          candidatePool = fallbackConn.candidatePool;
+          client = fallbackConn.client;
+          break;
+        } catch (fallbackErr) {
+          lastError = fallbackErr;
+        }
+      }
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+  }
+
+  if (!candidatePool || !client) {
+    throw lastError instanceof Error ? lastError : new Error('Could not connect to PostgreSQL.');
+  }
 
   // Verify connectivity and create schema
-  const client = await candidatePool.connect();
   try {
     await client.query(`
       CREATE TABLE IF NOT EXISTS users (

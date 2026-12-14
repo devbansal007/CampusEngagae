@@ -9,10 +9,12 @@ services:
     name: campusconnect-api
     runtime: node
     plan: free
-    buildCommand: npm install --include=dev && npm run build:render
+    buildCommand: npm install --include=dev --legacy-peer-deps && npm run build:render
     startCommand: NODE_ENV=production node dist/server.mjs
     healthCheckPath: /api/health
     envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
