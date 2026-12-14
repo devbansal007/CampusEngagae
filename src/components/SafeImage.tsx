@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Calendar } from 'lucide-react';
+import { resolveAssetUrl } from '../services/api';
 
 interface SafeImageProps {
   src: string;
@@ -10,8 +11,13 @@ interface SafeImageProps {
 
 export default function SafeImage({ src, alt, className = '', fallbackTitle }: SafeImageProps) {
   const [failed, setFailed] = useState(false);
+  const resolvedSrc = resolveAssetUrl(src);
 
-  if (failed || !src) {
+  useEffect(() => {
+    setFailed(false);
+  }, [resolvedSrc]);
+
+  if (failed || !resolvedSrc) {
     return (
       <div
         role="img"
@@ -28,7 +34,7 @@ export default function SafeImage({ src, alt, className = '', fallbackTitle }: S
 
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}

@@ -27,11 +27,11 @@ export function LoginPage() {
     }
     setSubmitting(true);
     try {
-      const res = await apiRequest<{ success: boolean; user: UserProfile }>('/api/auth/login', {
+      const res = await apiRequest<{ success: boolean; token?: string; user: UserProfile }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email: email.trim(), password }),
       });
-      setUser(res.user);
+      setUser(res.user, res.token ?? null);
       notify(`Welcome back, ${res.user.name}.`, 'success');
       if (redirect && redirect.startsWith('/')) {
         navigate(redirect);
@@ -170,7 +170,7 @@ export function RegisterPage() {
 
     setSubmitting(true);
     try {
-      const res = await apiRequest<{ success: boolean; user: UserProfile }>('/api/auth/register', {
+      const res = await apiRequest<{ success: boolean; token?: string; user: UserProfile }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
           name: form.name.trim(),
@@ -181,7 +181,7 @@ export function RegisterPage() {
           password: form.password,
         }),
       });
-      setUser(res.user);
+      setUser(res.user, res.token ?? null);
       notify('Student account created.', 'success');
       navigate('/dashboard');
     } catch (err) {

@@ -3,7 +3,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { Bell, CalendarPlus, Download, Smartphone, Trash2 } from 'lucide-react';
 import Button3D from '../components/Button3D';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest } from '../services/api';
+import { apiRequest, downloadAuthorizedFile } from '../services/api';
 import {
   formatEventDate,
   formatTimeRange,
@@ -85,6 +85,18 @@ export default function StudentDashboardPage() {
       notify((err as Error).message || 'Unable to cancel registration.', 'error');
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  const handleDownloadIcs = async (regId: string, eventId: string) => {
+    triggerHaptic('light');
+    try {
+      await downloadAuthorizedFile(
+        `/api/registrations/${regId}/ics`,
+        `campusconnect-${eventId}.ics`
+      );
+    } catch (err) {
+      notify((err as Error).message || 'Could not download calendar pass.', 'error');
     }
   };
 
@@ -250,13 +262,14 @@ export default function StudentDashboardPage() {
                           <span>Google Calendar</span>
                         </a>
                       )}
-                      <a
-                        href={`/api/registrations/${reg.id}/ics`}
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadIcs(reg.id, reg.event!.id)}
                         className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#101626] px-3 py-1.5 text-xs font-semibold text-white hover:border-white/25"
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>.ics</span>
-                      </a>
+                      </button>
                       <button
                         type="button"
                         disabled={cancellingId === reg.id}

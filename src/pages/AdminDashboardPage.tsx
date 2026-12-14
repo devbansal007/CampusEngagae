@@ -167,11 +167,11 @@ export default function AdminDashboardPage() {
     e.preventDefault();
     setAuthSubmitting(true);
     try {
-      const res = await apiRequest<{ success: boolean; user: UserProfile }>('/api/auth/admin-claim', {
+      const res = await apiRequest<{ success: boolean; token?: string; user: UserProfile }>('/api/auth/admin-claim', {
         method: 'POST',
         body: JSON.stringify(claimForm),
       });
-      setUser(res.user);
+      setUser(res.user, res.token ?? null);
       notify('Administrator account initialized.', 'success');
     } catch (err) {
       notify((err as Error).message || 'Could not initialize admin account.', 'error');
@@ -184,14 +184,14 @@ export default function AdminDashboardPage() {
     e.preventDefault();
     setAuthSubmitting(true);
     try {
-      const res = await apiRequest<{ success: boolean; user: UserProfile }>('/api/auth/login', {
+      const res = await apiRequest<{ success: boolean; token?: string; user: UserProfile }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify(loginForm),
       });
       if (res.user.role !== 'admin') {
         notify('This account does not have administrator permissions.', 'error');
       }
-      setUser(res.user);
+      setUser(res.user, res.token ?? null);
     } catch (err) {
       notify((err as Error).message || 'Invalid credentials.', 'error');
     } finally {

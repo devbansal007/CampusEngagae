@@ -17,6 +17,34 @@ import {
   type EventStatus,
 } from '../utils/validation';
 import { getSeedEvents } from './seedData';
+import {
+  initPostgres,
+  pgCancelRegistration,
+  pgConsumePasswordResetToken,
+  pgCreateAnnouncement,
+  pgCreateEvent,
+  pgCreatePasswordResetToken,
+  pgCreateUser,
+  pgDeleteAnnouncement,
+  pgDeleteEvent,
+  pgFindUserByEmail,
+  pgFindUserById,
+  pgFindUserByRollNumber,
+  pgGetEventById,
+  pgGetRegistrationById,
+  pgHasAdminUser,
+  pgListAllEvents,
+  pgListAllRegistrations,
+  pgListAllUsers,
+  pgListAnnouncements,
+  pgListEventRegistrations,
+  pgListMyRegistrations,
+  pgRegisterForEvent,
+  pgUpdateAnnouncement,
+  pgUpdateEvent,
+  pgUpdateUserPassword,
+  pgUpdateUserProfile,
+} from './postgres';
 
 export interface UserRecord {
   id: string;
@@ -90,6 +118,8 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'campusconnect.json');
 
 let useMongo = false;
+let usePostgres = false;
+let activeDbMode: 'mongodb' | 'postgres' | 'local-persistent' = 'local-persistent';
 let writeQueue: Promise<void> = Promise.resolve();
 
 function loadLocalDb(): LocalDbSchema {
@@ -188,25 +218,67 @@ export async function initDatabase(): Promise<void> {
     try {
       await mongoose.connect(env.mongodbUri, { serverSelectionTimeoutMS: 5000 });
       useMongo = true;
+      activeDbMode = 'mongodb';
       const count = await EventModel.countDocuments();
       if (count === 0) {
-        await EventModel.insertMany(
+        const createdEvents = await EventModel.insertMany(
           getSeedEvents().map((ev) => ({
             ...ev,
             registeredCount: 0,
           }))
         );
+        const annCount = await AnnouncementModel.countDocuments();
+        if (annCount === 0 && createdEvents.length > 0) {
+          await AnnouncementModel.insertMany([
+            {
+              title: 'Spring Semester Event Schedule Published',
+              message:
+                'Registrations are now open across Hackathons, Robotics, Cultural Night, and Venture Pitch Finals. Reserve your seats before departmental quotas close.',
+              eventId: createdEvents[0]._id,
+              createdBy: 'system',
+              publishedAt: new Date(),
+            },
+            {
+              title: 'AetherHack 2026 Hardware Kits Check-In',
+              message:
+                'Registered hackathon teams may pick up microcontroller and sensor kits starting at 08:30 AM in Turing Innovation Commons.',
+              eventId: createdEvents[0]._id,
+              createdBy: 'system',
+              publishedAt: new Date(Date.now() - 86400000),
+            },
+          ]);
+        }
       }
+      console.log('[CampusConnect] Connected to MongoDB.');
       return;
     } catch (err) {
       console.warn(
-        '[CampusConnect] Could not connect to MONGODB_URI; falling back to local persistent store.',
+        '[CampusConnect] Could not connect to MONGODB_URI; checking PostgreSQL or local store.',
         (err as Error).message
       );
       useMongo = false;
     }
   }
 
+  if (env.databaseUrl) {
+    try {
+      const pgReady = await initPostgres();
+      if (pgReady) {
+        usePostgres = true;
+        activeDbMode = 'postgres';
+        console.log('[CampusConnect] Connected to PostgreSQL database.');
+        return;
+      }
+    } catch (err) {
+      console.warn(
+        '[CampusConnect] Could not connect to DATABASE_URL; falling back to local persistent store.',
+        (err as Error).message
+      );
+      usePostgres = false;
+    }
+  }
+
+  activeDbMode = 'local-persistent';
   await withLocalWriteLock((db) => {
     if (db.events.length === 0) {
       const now = new Date().toISOString();
@@ -246,11 +318,16 @@ export function isUsingMongo(): boolean {
   return useMongo;
 }
 
+export function getActiveDbMode(): 'mongodb' | 'postgres' | 'local-persistent' {
+  return activeDbMode;
+}
+
 export async function hasAdminUser(): Promise<boolean> {
   if (useMongo) {
     const count = await UserModel.countDocuments({ role: 'admin' });
     return count > 0;
   }
+  if (usePostgres) return pgHasAdminUser();
   const db = loadLocalDb();
   return db.users.some((u) => u.role === 'admin');
 }
@@ -261,6 +338,7 @@ export async function findUserByEmail(email: string): Promise<UserRecord | null>
     const doc = await UserModel.findOne({ email: normalized }).lean();
     return doc ? mapMongoUser(doc) : null;
   }
+  if (usePostgres) return pgFindUserByEmail(normalized);
   const db = loadLocalDb();
   return db.users.find((u) => u.email.toLowerCase() === normalized) || null;
 }
@@ -273,6 +351,7 @@ export async function findUserByRollNumber(rollNumber: string): Promise<UserReco
     }).lean();
     return doc ? mapMongoUser(doc) : null;
   }
+  if (usePostgres) return pgFindUserByRollNumber(normalized);
   const db = loadLocalDb();
   return db.users.find((u) => u.rollNumber.toUpperCase() === normalized) || null;
 }
@@ -283,6 +362,7 @@ export async function findUserById(id: string): Promise<UserRecord | null> {
     const doc = await UserModel.findById(id).lean();
     return doc ? mapMongoUser(doc) : null;
   }
+  if (usePostgres) return pgFindUserById(id);
   const db = loadLocalDb();
   return db.users.find((u) => u.id === id) || null;
 }
@@ -303,6 +383,7 @@ export async function createUser(input: {
     });
     return mapMongoUser(created);
   }
+  if (usePostgres) return pgCreateUser(input);
   return withLocalWriteLock((db) => {
     const normalizedEmail = input.email.toLowerCase();
     if (db.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
@@ -336,6 +417,7 @@ export async function updateUserProfile(
     const doc = await UserModel.findByIdAndUpdate(id, { $set: updates }, { new: true }).lean();
     return doc ? mapMongoUser(doc) : null;
   }
+  if (usePostgres) return pgUpdateUserProfile(id, updates);
   return withLocalWriteLock((db) => {
     const idx = db.users.findIndex((u) => u.id === id);
     if (idx === -1) return null;
@@ -353,6 +435,10 @@ export async function updateUserPassword(id: string, passwordHash: string): Prom
     await UserModel.findByIdAndUpdate(id, { $set: { passwordHash } });
     return;
   }
+  if (usePostgres) {
+    await pgUpdateUserPassword(id, passwordHash);
+    return;
+  }
   await withLocalWriteLock((db) => {
     const idx = db.users.findIndex((u) => u.id === id);
     if (idx !== -1) {
@@ -368,6 +454,10 @@ export async function createPasswordResetToken(
 ): Promise<void> {
   if (useMongo) {
     await PasswordResetModel.create({ userId, tokenHash, expiresAt, used: false });
+    return;
+  }
+  if (usePostgres) {
+    await pgCreatePasswordResetToken(userId, tokenHash, expiresAt);
     return;
   }
   await withLocalWriteLock((db) => {
@@ -391,6 +481,7 @@ export async function consumePasswordResetToken(tokenHash: string): Promise<stri
     );
     return doc ? String(doc.userId) : null;
   }
+  if (usePostgres) return pgConsumePasswordResetToken(tokenHash);
   return withLocalWriteLock((db) => {
     const entry = db.passwordResets.find(
       (r) => r.tokenHash === tokenHash && !r.used && new Date(r.expiresAt) > now
@@ -419,6 +510,8 @@ export async function listEvents(filters: {
   if (useMongo) {
     const docs = await EventModel.find({}).lean();
     allEvents = docs.map(mapMongoEvent);
+  } else if (usePostgres) {
+    allEvents = await pgListAllEvents();
   } else {
     const db = loadLocalDb();
     allEvents = db.events.map(enrichEvent);
@@ -483,6 +576,7 @@ export async function getEventById(id: string): Promise<EventRecord | null> {
     const doc = await EventModel.findById(id).lean();
     return doc ? mapMongoEvent(doc) : null;
   }
+  if (usePostgres) return pgGetEventById(id);
   const db = loadLocalDb();
   const ev = db.events.find((e) => e.id === id);
   return ev ? enrichEvent(ev) : null;
@@ -493,6 +587,7 @@ export async function createEvent(input: Omit<EventRecord, 'id' | 'registeredCou
     const doc = await EventModel.create({ ...input, registeredCount: 0 });
     return mapMongoEvent(doc);
   }
+  if (usePostgres) return pgCreateEvent(input);
   return withLocalWriteLock((db) => {
     const ev: Omit<EventRecord, 'availableSeats'> = {
       id: crypto.randomUUID(),
@@ -514,6 +609,7 @@ export async function updateEvent(
     const doc = await EventModel.findByIdAndUpdate(id, { $set: updates }, { new: true }).lean();
     return doc ? mapMongoEvent(doc) : null;
   }
+  if (usePostgres) return pgUpdateEvent(id, updates);
   return withLocalWriteLock((db) => {
     const idx = db.events.findIndex((e) => e.id === id);
     if (idx === -1) return null;
@@ -531,6 +627,7 @@ export async function deleteEvent(id: string): Promise<boolean> {
     await AnnouncementModel.deleteMany({ eventId: id });
     return true;
   }
+  if (usePostgres) return pgDeleteEvent(id);
   return withLocalWriteLock((db) => {
     const initialLen = db.events.length;
     db.events = db.events.filter((e) => e.id !== id);
@@ -545,6 +642,9 @@ export async function registerForEvent(studentId: string, eventId: string): Prom
   registration: RegistrationRecord;
   event: EventRecord;
 }> {
+  if (usePostgres) {
+    return pgRegisterForEvent(studentId, eventId);
+  }
   if (useMongo) {
     if (!mongoose.Types.ObjectId.isValid(eventId) || !mongoose.Types.ObjectId.isValid(studentId)) {
       throw new Error('INVALID_ID');
@@ -643,6 +743,7 @@ export async function registerForEvent(studentId: string, eventId: string): Prom
 }
 
 export async function listMyRegistrations(studentId: string): Promise<RegistrationRecord[]> {
+  if (usePostgres) return pgListMyRegistrations(studentId);
   if (useMongo) {
     const regs = await RegistrationModel.find({ studentId }).sort({ registrationDate: -1 }).lean();
     const eventIds = regs.map((r: any) => r.eventId);
@@ -670,6 +771,7 @@ export async function listMyRegistrations(studentId: string): Promise<Registrati
 }
 
 export async function listEventRegistrations(eventId: string): Promise<RegistrationRecord[]> {
+  if (usePostgres) return pgListEventRegistrations(eventId);
   if (useMongo) {
     if (!mongoose.Types.ObjectId.isValid(eventId)) return [];
     const regs = await RegistrationModel.find({ eventId }).sort({ registrationDate: -1 }).lean();
@@ -698,6 +800,7 @@ export async function listEventRegistrations(eventId: string): Promise<Registrat
 }
 
 export async function getRegistrationById(id: string): Promise<RegistrationRecord | null> {
+  if (usePostgres) return pgGetRegistrationById(id);
   if (useMongo) {
     if (!mongoose.Types.ObjectId.isValid(id)) return null;
     const reg: any = await RegistrationModel.findById(id).lean();
@@ -726,6 +829,7 @@ export async function cancelRegistration(
   registrationId: string,
   requester: { id: string; role: 'student' | 'admin' }
 ): Promise<{ cancelled: RegistrationRecord; event: EventRecord | null }> {
+  if (usePostgres) return pgCancelRegistration(registrationId, requester);
   if (useMongo) {
     if (!mongoose.Types.ObjectId.isValid(registrationId)) throw new Error('NOT_FOUND');
     const reg: any = await RegistrationModel.findById(registrationId).lean();
@@ -784,6 +888,7 @@ export async function cancelRegistration(
 }
 
 export async function listAnnouncements(): Promise<AnnouncementRecord[]> {
+  if (usePostgres) return pgListAnnouncements();
   if (useMongo) {
     const docs = await AnnouncementModel.find({}).sort({ publishedAt: -1 }).lean();
     const events = await EventModel.find({}).select('title').lean();
@@ -815,6 +920,7 @@ export async function createAnnouncement(input: {
   eventId: string | null;
   createdBy: string;
 }): Promise<AnnouncementRecord> {
+  if (usePostgres) return pgCreateAnnouncement(input);
   if (useMongo) {
     const created = await AnnouncementModel.create({
       title: input.title,
@@ -857,6 +963,7 @@ export async function updateAnnouncement(
   id: string,
   updates: { title: string; message: string; eventId: string | null }
 ): Promise<AnnouncementRecord | null> {
+  if (usePostgres) return pgUpdateAnnouncement(id, updates);
   if (useMongo) {
     if (!mongoose.Types.ObjectId.isValid(id)) return null;
     const updated: any = await AnnouncementModel.findByIdAndUpdate(
@@ -895,6 +1002,7 @@ export async function updateAnnouncement(
 }
 
 export async function deleteAnnouncement(id: string): Promise<boolean> {
+  if (usePostgres) return pgDeleteAnnouncement(id);
   if (useMongo) {
     if (!mongoose.Types.ObjectId.isValid(id)) return false;
     const deleted = await AnnouncementModel.findByIdAndDelete(id);
@@ -912,6 +1020,8 @@ export async function listUsers(search?: string): Promise<Omit<UserRecord, 'pass
   if (useMongo) {
     const docs = await UserModel.find({}).sort({ createdAt: -1 }).lean();
     users = docs.map(mapMongoUser);
+  } else if (usePostgres) {
+    users = await pgListAllUsers();
   } else {
     const db = loadLocalDb();
     users = [...db.users].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -952,6 +1062,17 @@ export async function getAdminAnalytics() {
     }));
     users = uDocs.map((u: any) => publicUser(mapMongoUser(u)));
     announcementsCount = aCount;
+  } else if (usePostgres) {
+    const [pgEvents, pgRegs, pgUsers, pgAnns] = await Promise.all([
+      pgListAllEvents(),
+      pgListAllRegistrations(),
+      pgListAllUsers(),
+      pgListAnnouncements(),
+    ]);
+    events = pgEvents;
+    registrations = pgRegs;
+    users = pgUsers.map(publicUser);
+    announcementsCount = pgAnns.length;
   } else {
     const db = loadLocalDb();
     events = db.events.map(enrichEvent);

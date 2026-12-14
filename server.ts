@@ -5,7 +5,7 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
 import { env, getIntegrationStatus } from './server/config/env';
-import { initDatabase } from './server/db/store';
+import { getActiveDbMode, initDatabase } from './server/db/store';
 import { apiRateLimiter, verifyCsrfForCookieMutations } from './server/middleware/auth';
 import adminRoutes from './server/routes/admin';
 import announcementRoutes from './server/routes/announcements';
@@ -26,14 +26,24 @@ async function startServer() {
     })
   );
 
+  const configuredFrontendOrigins = env.frontendUrl
+    ? env.frontendUrl
+        .split(',')
+        .map((u) => u.trim().replace(/\/$/, ''))
+        .filter(Boolean)
+    : [];
+
   app.use(
     cors({
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
         if (
           origin === env.appUrl ||
+          configuredFrontendOrigins.includes(origin) ||
           origin.startsWith('http://localhost:') ||
           origin.startsWith('http://127.0.0.1:') ||
+          origin.endsWith('.vercel.app') ||
+          origin.endsWith('.onrender.com') ||
           origin.endsWith('.run.app')
         ) {
           return callback(null, true);
@@ -60,7 +70,7 @@ async function startServer() {
     res.json({
       success: true,
       status: 'ok',
-      integrations: getIntegrationStatus(),
+      integrations: getIntegrationStatus(getActiveDbMode()),
     });
   });
 

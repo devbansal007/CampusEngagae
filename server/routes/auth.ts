@@ -76,6 +76,7 @@ router.post('/register', authRateLimiter, async (req, res, next) => {
 
     res.status(201).json({
       success: true,
+      token,
       user: publicUser(user),
     });
   } catch (err) {
@@ -120,6 +121,7 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
 
     res.json({
       success: true,
+      token,
       user: publicUser(user),
     });
   } catch (err) {
@@ -223,7 +225,8 @@ router.post('/forgot-password', authRateLimiter, async (req, res, next) => {
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
     await createPasswordResetToken(user.id, tokenHash, expiresAt);
 
-    const resetUrl = `${env.appUrl}/reset-password?token=${rawToken}`;
+    const resetBaseUrl = env.frontendUrl ? env.frontendUrl.split(',')[0].trim().replace(/\/$/, '') : env.appUrl;
+    const resetUrl = `${resetBaseUrl}/reset-password?token=${rawToken}`;
     const emailResult = await sendPasswordResetEmail({
       to: user.email,
       studentName: user.name,
@@ -343,6 +346,7 @@ router.post('/admin-claim', authRateLimiter, async (req, res, next) => {
 
     res.status(201).json({
       success: true,
+      token,
       user: publicUser(adminUser),
     });
   } catch (err) {

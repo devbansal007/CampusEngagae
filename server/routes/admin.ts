@@ -1,6 +1,6 @@
 import express from 'express';
 import { getIntegrationStatus } from '../config/env';
-import { getAdminAnalytics, listUsers } from '../db/store';
+import { getActiveDbMode, getAdminAnalytics, listUsers } from '../db/store';
 import { requireAdmin, requireAuth } from '../middleware/auth';
 
 const router = express.Router();
@@ -13,7 +13,7 @@ router.get('/dashboard', async (_req, res, next) => {
     res.json({
       success: true,
       ...analytics,
-      integrations: getIntegrationStatus(),
+      integrations: getIntegrationStatus(getActiveDbMode()),
     });
   } catch (err) {
     next(err);

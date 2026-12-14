@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { apiRequest } from '../services/api';
+import { apiRequest, setAuthToken } from '../services/api';
 import { getHapticsEnabled, setHapticsEnabled, triggerHaptic } from '../utils/haptics';
 import type { UserProfile } from '../utils/campusMath';
 
@@ -15,7 +15,7 @@ interface AuthContextValue {
   hapticsEnabled: boolean;
   toggleHaptics: (enabled: boolean) => void;
   refreshUser: () => Promise<void>;
-  setUser: (user: UserProfile | null) => void;
+  setUser: (user: UserProfile | null, token?: string | null) => void;
   logout: () => Promise<void>;
   toasts: ToastMessage[];
   notify: (title: string, tone?: 'success' | 'error' | 'info') => void;
@@ -25,7 +25,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [user, setUserState] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [hapticsEnabled, setHapticsState] = useState<boolean>(() => getHapticsEnabled());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -45,12 +45,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }, 4200);
   }, []);
 
+  const setUser = useCallback((nextUser: UserProfile | null, token?: string | null) => {
+    if (token !== undefined) {
+      setAuthToken(token);
+    }
+    setUserState(nextUser);
+  }, []);
+
   const refreshUser = useCallback(async () => {
     try {
       const data = await apiRequest<{ success: boolean; user: UserProfile | null }>('/api/auth/session');
-      setUser(data.user ?? null);
+      setUserState(data.user ?? null);
     } catch {
-      setUser(null);
+      setUserState(null);
     } finally {
       setLoading(false);
     }
@@ -66,7 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore
     }
-    setUser(null);
+    setAuthToken(null);
+    setUserState(null);
     notify('Signed out of CampusConnect.', 'info');
   }, [notify]);
 

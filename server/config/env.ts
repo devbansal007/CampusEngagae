@@ -9,8 +9,10 @@ const runtimeJwtSecret = crypto.randomBytes(32).toString('hex');
 export const env = {
   port: Number(process.env.PORT || 3000),
   nodeEnv: process.env.NODE_ENV || 'development',
-  appUrl: (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, ''),
+  appUrl: (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000').replace(/\/$/, ''),
+  frontendUrl: (process.env.FRONTEND_URL || '').trim().replace(/\/$/, ''),
   mongodbUri: (process.env.MONGODB_URI || '').trim(),
+  databaseUrl: (process.env.DATABASE_URL || '').trim(),
   jwtSecret: (process.env.JWT_SECRET || '').trim() || runtimeJwtSecret,
   adminSetupPasscode: (process.env.ADMIN_SETUP_PASSCODE || '').trim(),
   cloudinary: {
@@ -28,12 +30,23 @@ export const env = {
   },
 };
 
-export function getIntegrationStatus() {
+export function getIntegrationStatus(activeDbMode?: 'mongodb' | 'postgres' | 'local-persistent') {
+  const mode =
+    activeDbMode ||
+    (env.mongodbUri ? 'mongodb' : env.databaseUrl ? 'postgres' : 'local-persistent');
+
+  const dbLabel =
+    mode === 'mongodb'
+      ? 'MongoDB Atlas Connected'
+      : mode === 'postgres'
+        ? 'PostgreSQL Database Connected (Render / Hosted SQL)'
+        : 'Local Persistent Store Active (Set DATABASE_URL or MONGODB_URI for hosted DB)';
+
   return {
     database: {
-      mode: env.mongodbUri ? 'mongodb' : 'local-persistent',
-      configured: Boolean(env.mongodbUri),
-      label: env.mongodbUri ? 'MongoDB Atlas Connected' : 'Local Persistent Store Active (Set MONGODB_URI for Atlas)',
+      mode,
+      configured: mode !== 'local-persistent',
+      label: dbLabel,
     },
     cloudinary: {
       configured: Boolean(env.cloudinary.cloudName && env.cloudinary.apiKey && env.cloudinary.apiSecret),

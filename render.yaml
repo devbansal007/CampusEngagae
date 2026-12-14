@@ -1,0 +1,39 @@
+databases:
+  - name: campusconnect-db
+    databaseName: campusconnect
+    user: campusconnect
+    plan: free
+
+services:
+  - type: web
+    name: campusconnect-api
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build:render
+    startCommand: NODE_ENV=production node dist/server.mjs
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: campusconnect-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false
+      - key: ADMIN_SETUP_PASSCODE
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        value: CampusConnect <events@campusconnect.edu>

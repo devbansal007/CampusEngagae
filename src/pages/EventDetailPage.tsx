@@ -15,7 +15,7 @@ import { motion } from 'motion/react';
 import Button3D from '../components/Button3D';
 import SafeImage from '../components/SafeImage';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest } from '../services/api';
+import { apiRequest, downloadAuthorizedFile } from '../services/api';
 import {
   buildGoogleCalendarLink,
   formatEventDate,
@@ -120,6 +120,19 @@ export default function EventDetailPage() {
       notify((err as Error).message || 'Unable to cancel registration.', 'error');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleDownloadIcs = async () => {
+    if (!myRegistration || !event) return;
+    triggerHaptic('light');
+    try {
+      await downloadAuthorizedFile(
+        `/api/registrations/${myRegistration.id}/ics`,
+        `campusconnect-${event.id}.ics`
+      );
+    } catch (err) {
+      notify((err as Error).message || 'Could not download calendar pass.', 'error');
     }
   };
 
@@ -329,14 +342,14 @@ export default function EventDetailPage() {
                     <CalendarPlus className="h-4 w-4" />
                     <span>Add to Google Calendar</span>
                   </a>
-                  <a
-                    href={`/api/registrations/${myRegistration.id}/ics`}
-                    onClick={() => triggerHaptic('light')}
+                  <button
+                    type="button"
+                    onClick={handleDownloadIcs}
                     className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border border-white/[0.12] bg-[#101626] px-4 py-2 text-xs font-semibold text-white hover:bg-[#192036]"
                   >
                     <Download className="h-4 w-4" />
                     <span>Download .ics Pass</span>
-                  </a>
+                  </button>
                   <button
                     type="button"
                     disabled={submitting}
